@@ -1,11 +1,15 @@
 # Платформа онлайн-обучения (DRF API) <img width="137" height="41" alt="Skypro" src="https://github.com/user-attachments/assets/ac708293-d4d3-4222-980d-a89643052ae0" />
 
-REST API для платформы онлайн-обучения на базе **Django** и **Django REST Framework**. Реализованы кастомная модель пользователя с авторизацией по `email`, CRUD для курсов, уроков и пользователей, валидация ссылок на внешние видеоресурсы, подписка на обновления курсов, пагинация, история платежей с фильтрацией, интеграция с платёжной системой **Stripe** (создание сессии оплаты и проверка её статуса), интерактивная документация API (**Swagger / ReDoc**), аутентификация по **JWT-токенам**, разграничение прав доступа, асинхронные и периодические фоновые задачи на базе **Celery**, **Redis** и **django-celery-beat**, а также полное тестовое покрытие всех эндпоинтов с проверкой через `coverage`.
+REST API для платформы онлайн-обучения на базе **Django** и **Django REST Framework**, полностью упакованное в **Docker** и запускаемое единой командой через **Docker Compose**. Реализованы кастомная модель пользователя с авторизацией по `email`, CRUD для курсов, уроков и пользователей, валидация ссылок на внешние видеоресурсы, подписка на обновления курсов, пагинация, история платежей с фильтрацией, интеграция с платёжной системой **Stripe** (создание сессии оплаты и проверка её статуса), интерактивная документация API (**Swagger / ReDoc**), аутентификация по **JWT-токенам**, разграничение прав доступа, асинхронные и периодические фоновые задачи на базе **Celery**, **Redis** и **django-celery-beat**, а также полное тестовое покрытие всех эндпоинтов с проверкой через `coverage`.
 
 ---
 
 ## Основной функционал
 
+* **Контейнеризация и оркестрация (Docker + Docker Compose):**
+  * Проект упакован в образ на базе `python:3.14-slim` с управлением зависимостями через Poetry (`Dockerfile`) и исключением локального кэша/секретов через `.dockerignore`.
+  * В `docker-compose.yml` настроена совместная работа 5 изолированных сервисов: `web` (Django/DRF), `db` (PostgreSQL 16), `redis` (Redis 7), `celery` (воркер фоновых задач) и `celery-beat` (планировщик периодических задач).
+  * Для внутренних сервисов (`db` и `redis`) настроено закрытое взаимодействие внутри сети Docker (`expose`) и сохранение данных в именованных томах (`volumes`: `postgres_data`, `redis_data`).
 * **Аутентификация и регистрация (JWT):**
   * Регистрация новых пользователей (`POST /register/`) с проверкой уникальности `email` и безопасным хешированием пароля (`set_password`).
   * Получение пары токенов `access` и `refresh` (`POST /login/`) и обновление токена (`POST /token/refresh/`) на базе `djangorestframework-simplejwt`.
@@ -38,8 +42,9 @@ REST API для платформы онлайн-обучения на базе *
 
 ## Технологический стек
 
-* Python 3.12+
+* Python 3.14
 * Django 5.2 / Django REST Framework
+* Docker / Docker Compose
 * Celery / Redis / django-celery-beat / eventlet
 * djangorestframework-simplejwt
 * drf-yasg (Swagger / ReDoc)
@@ -47,71 +52,78 @@ REST API для платформы онлайн-обучения на базе *
 * django-filter
 * Pillow
 * coverage
-* PostgreSQL / SQLite
+* PostgreSQL 16
 * Poetry
 
 ---
 
-## Установка и запуск проекта
+## Запуск проекта в Docker (рекомендуемый способ)
+
+### Предварительные требования
+Убедитесь, что на вашем компьютере установлены и запущены **Docker** и **Docker Compose** (например, через **Docker Desktop**).
+
+### Пошаговая инструкция запуска
 
 1. **Клонируйте репозиторий и перейдите в директорию проекта:**
    ```bash
    git clone <URL_вашего_репозитория>
-   cd 33_Django_DZ
+   cd 34-2_Docker_DZ
    ```
 
-2. **Установите зависимости через Poetry:**
+2. **Создайте и заполните файл `.env` на основе `.env.sample`:**
    ```bash
-   poetry install
+   cp .env.sample .env
+   ```
+   Укажите в файле `.env` значения переменных:
+   ```env
+   SECRET_KEY=ваш_секретный_ключ
+   DEBUG=True
+   ALLOWED_HOSTS=127.0.0.1,localhost,0.0.0.0
+
+   POSTGRES_DB=30-1_Django_DZ
+   POSTGRES_USER=postgres
+   POSTGRES_PASSWORD=ваш_пароль_бд
+   POSTGRES_HOST=db
+   POSTGRES_PORT=5432
+
+   CELERY_BROKER_URL=redis://redis:6379/0
+   CELERY_RESULT_BACKEND=redis://redis:6379/0
+
+   STRIPE_API_KEY=sk_test_ваш_ключ_stripe
+
+   EMAIL_HOST=smtp.yandex.ru
+   EMAIL_PORT=465
+   EMAIL_USE_SSL=True
+   EMAIL_HOST_USER=
+   EMAIL_HOST_PASSWORD=
    ```
 
-3. **Настройте переменные окружения:**
-   Создайте файл `.env` в корне проекта на основе `.env.sample` и заполните:
-   * общие настройки Django (`SECRET_KEY`, `DEBUG`);
-   * параметры подключения к БД;
-   * секретный тестовый ключ Stripe (`STRIPE_API_KEY=sk_test_...`);
-   * параметры подключения к Redis (`CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`);
-   * настройки почтового SMTP-сервера (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USE_SSL`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` — если логин и пароль не заданы, письма автоматически выводятся в консоль воркера Celery).
-
-4. **Примените миграции базы данных (включая таблицы `django_celery_beat`):**
+3. **Соберите образы и запустите все сервисы одной командой:**
    ```bash
-   poetry run python manage.py migrate
+   docker-compose up --build
    ```
+   *(Для запуска в фоновом режиме используйте флаг `-d`: `docker-compose up -d --build`).*
 
-5. **Загрузите фикстуру группы модераторов (`moders`) и тестовые платежи:**
-   ```bash
-   poetry run python manage.py loaddata users/fixtures/groups.json
-   poetry run python manage.py loaddata payments_fixture.json
-   ```
+   При старте автоматически поднимутся все 5 контейнеров (`db`, `redis`, `web`, `celery`, `celery-beat`), а контейнер `web` применит миграции базы данных и запустит веб-сервер.
 
-6. **Запустите сервер Redis (в отдельном терминале или через Docker):**
-   ```bash
-   # В Windows (через установленный redis-server):
-   Start-Process "C:\Users\User\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\redis-server.lnk"
-
-   # Или через Docker:
-   docker run -d -p 6379:6379 redis
-   ```
-
-7. **Запустите обработчик фоновых задач Celery Worker (в новой вкладке терминала):**
-   ```bash
-   # Для Windows (с пулом eventlet):
-   poetry run celery -A config worker -l INFO -P eventlet
-
-   # Для Linux / macOS:
-   poetry run celery -A config worker -l INFO
-   ```
-
-8. **Запустите планировщик периодических задач Celery Beat (в новой вкладке терминала):**
-   ```bash
-   poetry run celery -A config beat -l INFO
-   ```
-
-9. **Создайте суперпользователя (при необходимости) и запустите веб-сервер Django:**
-   ```bash
-   poetry run python manage.py createsuperuser
-   poetry run python manage.py runserver
-   ```
+4. **Выполнение команд управления внутри запущенного контейнера `web` (в новом окне терминала):**
+   * **Загрузка фикстуры группы модераторов (`moders`) и тестовых платежей:**
+     ```bash
+     docker-compose exec web python manage.py loaddata users/fixtures/groups.json
+     docker-compose exec web python manage.py loaddata payments_fixture.json
+     ```
+   * **Создание суперпользователя:**
+     ```bash
+     docker-compose exec web python manage.py createsuperuser
+     ```
+   * **Просмотр логов работы фоновых сервисов (`celery` и `celery-beat`):**
+     ```bash
+     docker-compose logs -f celery celery-beat
+     ```
+   * **Остановка всех контейнеров:**
+     ```bash
+     docker-compose down
+     ```
 
 * Главная страница API: http://127.0.0.1:8000
 * Административная панель Django: http://127.0.0.1:8000/admin/
@@ -120,64 +132,38 @@ REST API для платформы онлайн-обучения на базе *
 
 ---
 
-## Тестирование и проверка покрытия (Coverage)
+## Локальный запуск (без Docker)
 
-1. **Запуск всех автотестов с замером покрытия:**
+1. **Установите зависимости через Poetry:**
    ```bash
-   poetry run coverage run --source='.' manage.py test
+   poetry install
    ```
 
-2. **Вывод отчета о покрытии в консоль:**
+2. **Настройте `.env` для локальных служб** (`POSTGRES_HOST=localhost`, `POSTGRES_PORT=5433`, `CELERY_BROKER_URL=redis://127.0.0.1:6379/0`) и примените миграции:
    ```bash
-   poetry run coverage report
+   poetry run python manage.py migrate
    ```
-
-3. **Генерация и сохранение HTML-отчета о покрытии (`htmlcov/index.html`):**
-   ```bash
-   poetry run coverage html
-   ```
-
----
-
-## Основные эндпоинты API
-
-### Документация API
-* `GET /swagger/` — интерактивная документация Swagger UI
-* `GET /redoc/` — документация в формате ReDoc
-* `GET /swagger.json` / `GET /swagger.yaml` — схема спецификации OpenAPI
-
-### Авторизация и пользователи
-* `POST /register/` — регистрация нового пользователя (`AllowAny`)
-* `POST /login/` — получение JWT-токенов `access` и `refresh` (`AllowAny`)
-* `POST /token/refresh/` — обновление `access`-токена (`AllowAny`)
-* `GET /users/` — список пользователей (публичные данные без фамилии и платежей)
-* `GET /users/<id>/` — просмотр профиля (полные данные для владельца, сокращенные для остальных)
-* `PUT / PATCH /users/<id>/` — редактирование профиля (только владелец профиля)
-* `DELETE /users/delete/<id>/` — удаление профиля (только владелец профиля)
-
-### Курсы, уроки, подписки и платежи
----
 
 ## Структура проекта
 
 ```text
-33_Django_DZ/                       # 33 Корневая директория проекта (платформа онлайн-обучения на DRF с Celery, Redis, celery-beat, Swagger/ReDoc и Stripe)
+34-2_Docker_DZ/                     # 34.2 Корневая директория проекта (платформа онлайн-обучения на DRF в Docker Compose: web, db, redis, celery, celery-beat)
 │
 ├── config/                         # 30.1 Главная конфигурационная папка проекта Django
 │   ├── __init__.py                 # 33 Инициализация пакета конфигурации проекта и подключение экземпляра celery_app
 │   ├── asgi.py                     # 30.1 Асинхронный интерфейс веб-сервера
 │   ├── celery.py                   # 33 Конфигурация приложения Celery и автоматический поиск задач (autodiscover_tasks)
-│   ├── settings.py                 # 33 Настройки проекта: подключен django_celery_beat, Redis-брокер, SMTP/консольный email-бэкенд и расписание CELERY_BEAT_SCHEDULE
+│   ├── settings.py                 # 34.2 Настройки проекта: параметры подключения к PostgreSQL и ALLOWED_HOSTS вынесены в переменные окружения .env для работы в Docker
 │   ├── urls.py                     # 32.2 Главный файл маршрутизации (добавлены пути документации /swagger/, /redoc/ и выгрузки схемы /swagger<format>/)
 │   └── wsgi.py                     # 30.1 Синхронный интерфейс веб-сервера
 │
 ├── materials/                      # 30.1 Приложение «Учебные материалы» (Курсы, уроки и подписки)
 │   ├── migrations/                 # 33 Папка миграций приложения в базе данных
-│   │   ├── 0001_initial.py                      # 30.1 Начальная миграция создания моделей Course и Lesson
-│   │   ├── 0002_course_owner_lesson_owner.py    # 31 Миграция добавления поля owner в модели Course и Lesson
-│   │   ├── 0003_subscription.py                                                 # 32.1 Миграция создания модели подписки Subscription с уникальным ограничением
+│   │   ├── 0001_initial.py                                                # 30.1 Начальная миграция создания моделей Course и Lesson
+│   │   ├── 0002_course_owner_lesson_owner.py                              # 31 Миграция добавления поля owner в модели Course и Lesson
+│   │   ├── 0003_subscription.py                                           # 32.1 Миграция создания модели подписки Subscription с уникальным ограничением
 │   │   ├── 0004_course_updated_at_alter_course_id_alter_lesson_id_and_more.py   # 33 Миграция добавления поля updated_at в модель Course для контроля 4-часового интервала рассылки
-│   │   └── __init__.py                                                          # 30.1 Инициализация пакета миграций приложения materials
+│   │   └── __init__.py                                                    # 30.1 Инициализация пакета миграций приложения materials
 │   ├── __init__.py                 # 30.1 Инициализация пакета приложения materials
 │   ├── admin.py                    # 32.1 Регистрация Course, Lesson и Subscription в админке с фильтрацией
 │   ├── apps.py                     # 30.1 Конфигурация приложения materials
@@ -185,7 +171,7 @@ REST API для платформы онлайн-обучения на базе *
 │   ├── paginators.py               # 32.1 Класс постраничной пагинации MaterialsPagination (page_size, page_size_query_param, max_page_size)
 │   ├── serializers.py              # 32.1 Сериализаторы DRF: LessonSerializer (с YoutubeValidator) и CourseSerializer (с полем is_subscribed)
 │   ├── tasks.py                    # 33 Асинхронная Celery-задача send_course_update_email для email-рассылки подписчикам об обновлении курса
-│   ├── tests.py                    # 32.1 Автотесты APITestCase (LessonTestCase и SubscriptionTestCase) для проверки CRUD уроков, прав и подписок
+│   ├── tests.py                    # 32.1 Автотесты APITestCase (LessonTestCase, SubscriptionTestCase, CourseTestCase) для проверки CRUD, прав и подписок
 │   ├── urls.py                     # 32.1 Маршруты API (DefaultRouter для курсов, Generic-уроки и эндпоинт подписки courses/subscribe/)
 │   ├── validators.py               # 32.1 Кастомный валидатор YoutubeValidator для проверки ссылок на ресурс youtube.com
 │   └── views.py                    # 33 Контроллеры курсов, уроков (с вызовом send_course_update_email.delay при обновлении реже раза в 4 часа) и подписки SubscriptionAPIView
@@ -207,22 +193,25 @@ REST API для платформы онлайн-обучения на базе *
 │   ├── models.py                   # 32.2 Модели User и Payment (добавлены поля session_id и payment_link для хранения данных оплаты Stripe)
 │   ├── permissions.py              # 32.1 Кастомные классы прав доступа: IsModer (с has_object_permission), IsOwner и IsCurrentUser
 │   ├── serializers.py              # 31 Сериализаторы UserRegisterSerializer, UserSerializer, UserPublicSerializer и PaymentSerializer
-│   ├── services.py                 # 32.2 Сервисные функции интеграции со Stripe (create_stripe_product, create_stripe_price, create_stripe_session)
+│   ├── services.py                 # 32.2 Сервисные функции интеграции со Stripe (create_stripe_product, create_stripe_price, create_stripe_session, retrieve_stripe_session)
 │   ├── tasks.py                    # 33 Периодическая Celery-задача deactivate_inactive_users для блокировки пользователей (is_active=False), не заходивших более 30 дней
 │   ├── tests.py                    # 32.1 Автотесты APITestCase (AuthTestCase, UserProfileTestCase, PaymentTestCase) для всех эндпоинтов users
-│   ├── urls.py                     # 32.2 Маршруты JWT-токенов, CRUD пользователей, списка платежей и создания оплаты payments/create/
-│   └── views.py                    # 32.2 Контроллеры CRUD пользователей, списка платежей и создания платежа через Stripe (PaymentCreateAPIView)
+│   ├── urls.py                     # 32.2 Маршруты JWT-токенов, CRUD пользователей, списка платежей, создания оплаты и проверки статуса Stripe
+│   └── views.py                    # 32.2 Контроллеры CRUD пользователей, списка платежей, создания платежа и проверки статуса сессии Stripe
 │
 ├── htmlcov/                        # 32.1 Сохраненный HTML-отчет о проверке покрытия кода тестами (coverage html)
 ├── media/                          # 30.1 Динамическая папка проекта (Загружаемые медиафайлы)
 ├── .coverage                       # 32.1 Служебный файл с результатами замера покрытия тестами
-├── .env.sample                     # 33 Шаблон файла с переменными окружения (добавлены CELERY_BROKER_URL, CELERY_RESULT_BACKEND и настройки EMAIL_*)
+├── .dockerignore                   # 34.2 Список файлов и папок, исключаемых из контекста сборки Docker-образа (__pycache__, .venv, .env, .git, media)
+├── .env.sample                     # 34.2 Шаблон файла с переменными окружения (добавлены POSTGRES_*, ALLOWED_HOSTS и настройки хостов Docker)
 ├── .gitignore                      # 30.1 Список файлов и папок, игнорируемых системой Git
+├── docker-compose.yml              # 34.2 Конфигурация оркестрации контейнеров Docker (сервисы db, redis, web, celery и celery-beat с volumes и healthcheck)
+├── Dockerfile                      # 34.2 Инструкция сборки Docker-образа приложения на базе Python 3.14-slim и Poetry
 ├── manage.py                       # 30.1 Главный управляющий скрипт Django-проекта
 ├── payments_fixture.json           # 30.2 Фикстура с выгруженными тестовыми данными модели Payment
-├── pyproject.toml                  # 33 Конфигурационный файл Poetry со списком зависимостей (добавлены celery, redis, django-celery-beat и eventlet)
+├── pyproject.toml                  # 33 Конфигурационный файл Poetry со списком зависимостей
 ├── poetry.lock                     # 33 Зафиксированные версии установленных библиотек Poetry
-└── README.md                       # 33 Документация проекта с описанием настройки и запуска Redis, Celery Worker и Celery Beat
+└── README.md                       # 34.2 Документация проекта с описанием запуска и проверки всех сервисов через Docker Compose
 
 ```
 ### Основные команды
@@ -307,3 +296,6 @@ Start-Process "C:\Users\User\AppData\Roaming\Microsoft\Windows\Start Menu\Progra
 
 #### 33 остановка обработчика Celery планировщика celery-beat
 Ctrl + C
+
+#### 34.2 docker сборка и запуск
+docker-compose up --build
